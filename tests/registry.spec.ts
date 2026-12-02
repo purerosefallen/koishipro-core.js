@@ -258,6 +258,30 @@ describe('Registry', () => {
     }
   });
 
+  test('deletes a registry key when its value is undefined', async () => {
+    const wrapper = await createOcgcoreWrapper();
+
+    try {
+      const duel = wrapper.createDuel(12345);
+      duel.setRegistryValue('removed', 'old value');
+      duel.setRegistryValue('empty', '');
+      duel.setRegistryValue('retained', 'other value');
+
+      duel.setRegistryValue('removed', undefined);
+      expect(duel.getRegistryValue('removed')).toMatchObject({
+        length: -1,
+        text: undefined,
+      });
+
+      duel.setRegistryValue('removed', undefined);
+      expect(duel.getRegistryKeys().keys.sort()).toEqual(['empty', 'retained']);
+      expect(duel.getRegistryValue('empty').text).toBe('');
+      expect(duel.getRegistryValue('retained').text).toBe('other value');
+    } finally {
+      wrapper.finalize();
+    }
+  });
+
   test('registry usage like in playYrp', async () => {
     const wrapper = await createOcgcoreWrapper();
 

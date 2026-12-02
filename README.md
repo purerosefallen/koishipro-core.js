@@ -213,7 +213,7 @@ for (const result of duel.advance(SlientAdvancor())) {
   Preload a Lua script before duel starts.
 
 **Registry (Key-Value Storage):**
-- `setRegistryValue(key: string, value: string): void`
+- `setRegistryValue(key: string, value: string | undefined): void` stores a string, including `''`, or deletes the key when `value` is `undefined`.
 - `getRegistryValue(key: string): OcgcoreRegistryValueResult`
 - `getRegistryKeys(): OcgcoreRegistryKeysResult`
 - `dumpRegistry(): OcgcoreRegistryDumpResult`

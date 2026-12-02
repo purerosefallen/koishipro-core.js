@@ -361,16 +361,16 @@ export class OcgcoreDuel {
     return { length, raw, value, text };
   }
 
-  setRegistryValue(key: string, value: string): void {
+  setRegistryValue(key: string, value: string | undefined): void {
+    const args = value === undefined ? [key] : [key, value];
     this.ocgcoreWrapper.useTmpData(
-      (keyPtr, valuePtr) =>
+      (keyPtr, valuePtr = 0) =>
         this.ocgcoreWrapper.ocgcoreModule._set_registry_value(
           this.duelPtr,
           keyPtr,
           valuePtr,
         ),
-      key,
-      value,
+      ...args,
     );
   }
 
