@@ -18,6 +18,7 @@ export interface OcgcoreDuelSnapshotState {
   duelPtr: number;
   returnPtr: number;
   receivePtr: number;
+  receiveCapacity?: number;
 }
 
 export interface OcgcoreDuelSnapshotMetadata {
@@ -62,6 +63,12 @@ function assertSnapshotMetadata(metadata: OcgcoreDuelSnapshotMetadata): void {
     if (!Number.isSafeInteger(value)) {
       throw new Error(`Invalid ocgcore duel snapshot: bad duel ${name}`);
     }
+  }
+  if (
+    metadata.duel.receiveCapacity !== undefined &&
+    metadata.duel.receiveCapacity <= 0
+  ) {
+    throw new Error('Invalid ocgcore duel snapshot: bad receive capacity');
   }
   for (const [name, value] of Object.entries(metadata.wrapper)) {
     if (!Number.isSafeInteger(value)) {
