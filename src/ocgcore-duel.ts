@@ -71,6 +71,7 @@ export class OcgcoreDuel {
 
   private returnPtr = 0;
   private receivePtr = 0;
+  private receiveCapacity = OcgcoreDuel.RECEIVE_SIZE;
 
   constructor(
     public ocgcoreWrapper: OcgcoreWrapper,
@@ -80,6 +81,8 @@ export class OcgcoreDuel {
     if (snapshotState) {
       this.returnPtr = snapshotState.returnPtr;
       this.receivePtr = snapshotState.receivePtr;
+      this.receiveCapacity =
+        snapshotState.receiveCapacity ?? OcgcoreDuel.RECEIVE_SIZE;
     } else {
       this.returnPtr = this.ocgcoreWrapper.malloc(OcgcoreDuel.RETURN_SIZE);
       this.receivePtr = this.ocgcoreWrapper.malloc(OcgcoreDuel.RECEIVE_SIZE);
@@ -122,6 +125,7 @@ export class OcgcoreDuel {
           duelPtr: this.duelPtr,
           returnPtr: this.returnPtr,
           receivePtr: this.receivePtr,
+          receiveCapacity: this.receiveCapacity,
         },
         wrapper: this.ocgcoreWrapper.getSnapshotState(),
       },
@@ -146,12 +150,34 @@ export class OcgcoreDuel {
     );
   }
 
+  private getReceivePtr(length = OcgcoreDuel.RECEIVE_SIZE): number {
+    if (this.receivePtr && length <= this.receiveCapacity) {
+      return this.receivePtr;
+    }
+    if (this.ended) {
+      throw new Error('Cannot allocate a receive buffer for an ended duel');
+    }
+    if (this.receivePtr) {
+      this.ocgcoreWrapper.free(this.receivePtr);
+      this.receivePtr = 0;
+    }
+
+    const capacity = Math.max(length, OcgcoreDuel.RECEIVE_SIZE);
+    const ptr = this.ocgcoreWrapper.malloc(capacity);
+    if (!ptr) {
+      throw new Error(
+        `Unable to allocate a ${capacity}-byte ocgcore receive buffer`,
+      );
+    }
+    this.receivePtr = ptr;
+    this.receiveCapacity = capacity;
+    return ptr;
+  }
+
   private getMessage(length: number): OcgcoreMessageResult {
-    this.ocgcoreWrapper.ocgcoreModule._get_message(
-      this.duelPtr,
-      this.receivePtr,
-    );
-    const raw = this.ocgcoreWrapper.copyHeap(this.receivePtr, length);
+    const ptr = this.getReceivePtr(length);
+    this.ocgcoreWrapper.ocgcoreModule._get_message(this.duelPtr, ptr);
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, length);
     return { length, raw };
   }
 
@@ -254,16 +280,17 @@ export class OcgcoreDuel {
     query: OcgcoreQueryCardParams,
     parseOptions?: OcgcoreParseOptions<TNoParse>,
   ): OcgcoreCardQueryResult<TNoParse> {
+    const ptr = this.getReceivePtr();
     const length = this.ocgcoreWrapper.ocgcoreModule._query_card(
       this.duelPtr,
       query.player,
       query.location,
       query.sequence,
       query.queryFlag,
-      this.receivePtr,
+      ptr,
       query.useCache ?? 0,
     );
-    const raw = this.ocgcoreWrapper.copyHeap(this.receivePtr, length);
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, length);
     const card = parseOptions?.noParse
       ? undefined
       : length <= LEN_HEADER
@@ -284,15 +311,16 @@ export class OcgcoreDuel {
     query: OcgcoreQueryFieldCardParams,
     parseOptions?: OcgcoreParseOptions<TNoParse>,
   ): OcgcoreFieldCardQueryResult<TNoParse> {
+    const ptr = this.getReceivePtr();
     const length = this.ocgcoreWrapper.ocgcoreModule._query_field_card(
       this.duelPtr,
       query.player,
       query.location,
       query.queryFlag,
-      this.receivePtr,
+      ptr,
       query.useCache ?? 0,
     );
-    const raw = this.ocgcoreWrapper.copyHeap(this.receivePtr, length);
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, length);
     const cards = parseOptions?.noParse
       ? undefined
       : parseFieldCardQuery(raw, length);
@@ -302,11 +330,12 @@ export class OcgcoreDuel {
   queryFieldInfo<TNoParse extends boolean | undefined = false>(
     parseOptions?: OcgcoreParseOptions<TNoParse>,
   ): OcgcoreFieldInfoResult<TNoParse> {
+    const ptr = this.getReceivePtr();
     const length = this.ocgcoreWrapper.ocgcoreModule._query_field_info(
       this.duelPtr,
-      this.receivePtr,
+      ptr,
     );
-    const raw = this.ocgcoreWrapper.copyHeap(this.receivePtr, length);
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, length);
     const field = parseOptions?.noParse ? undefined : parseFieldInfo(raw);
     return { length, raw, field: field as any };
   }
@@ -343,19 +372,17 @@ export class OcgcoreDuel {
   }
 
   getRegistryValue(key: string): OcgcoreRegistryValueResult {
+    const ptr = this.getReceivePtr();
     const length = this.ocgcoreWrapper.useTmpData(
       (keyPtr) =>
         this.ocgcoreWrapper.ocgcoreModule._get_registry_value(
           this.duelPtr,
           keyPtr,
-          this.receivePtr,
+          ptr,
         ),
       key,
     );
-    const raw = this.ocgcoreWrapper.copyHeap(
-      this.receivePtr,
-      Math.max(0, length),
-    );
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, Math.max(0, length));
     const value = raw;
     const text = length >= 0 ? decodeUtf8(raw) : undefined;
     return { length, raw, value, text };
@@ -375,14 +402,12 @@ export class OcgcoreDuel {
   }
 
   getRegistryKeys(): OcgcoreRegistryKeysResult {
+    const ptr = this.getReceivePtr();
     const length = this.ocgcoreWrapper.ocgcoreModule._get_registry_keys(
       this.duelPtr,
-      this.receivePtr,
+      ptr,
     );
-    const raw = this.ocgcoreWrapper.copyHeap(
-      this.receivePtr,
-      Math.max(0, length),
-    );
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, Math.max(0, length));
     const keys = length >= 0 ? parseRegistryKeys(raw) : [];
     return { length, raw, keys };
   }
@@ -392,14 +417,12 @@ export class OcgcoreDuel {
   }
 
   dumpRegistry(): OcgcoreRegistryDumpResult {
+    const ptr = this.getReceivePtr();
     const length = this.ocgcoreWrapper.ocgcoreModule._dump_registry(
       this.duelPtr,
-      this.receivePtr,
+      ptr,
     );
-    const raw = this.ocgcoreWrapper.copyHeap(
-      this.receivePtr,
-      Math.max(0, length),
-    );
+    const raw = this.ocgcoreWrapper.copyHeap(ptr, Math.max(0, length));
 
     // Parse directly into dict
     const dict: Record<string, string> = {};
