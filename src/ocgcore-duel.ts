@@ -58,6 +58,11 @@ import {
   toLuaLineCoverage,
 } from './utility/lua-coverage';
 
+/** The affected duel has already been ended and cannot be recovered. */
+export class OcgcoreFatalError extends Error {
+  readonly name = 'OcgcoreFatalError';
+}
+
 export class OcgcoreDuel {
   private static readonly RECEIVE_SIZE = Math.max(
     MESSAGE_BUFFER_SIZE,
@@ -90,11 +95,18 @@ export class OcgcoreDuel {
   }
 
   startDuel(options: number | OcgcoreStartDuelOptions): void {
+    this.assertActive();
     const optionValue = normalizeStartDuelOptions(options);
     this.ocgcoreWrapper.ocgcoreModule._start_duel(this.duelPtr, optionValue);
   }
 
   ended = false;
+
+  private assertActive(): void {
+    if (this.ended) {
+      throw new Error('Cannot use an ended ocgcore duel');
+    }
+  }
 
   endDuel(): void {
     if (this.ended) return;
@@ -134,6 +146,7 @@ export class OcgcoreDuel {
   }
 
   setPlayerInfo(info: OcgcoreSetPlayerInfoParams): void {
+    this.assertActive();
     this.ocgcoreWrapper.ocgcoreModule._set_player_info(
       this.duelPtr,
       info.player,
@@ -144,6 +157,7 @@ export class OcgcoreDuel {
   }
 
   _getLogMessage(bufPtr: number): number {
+    this.assertActive();
     return this.ocgcoreWrapper.ocgcoreModule._get_log_message(
       this.duelPtr,
       bufPtr,
@@ -151,11 +165,9 @@ export class OcgcoreDuel {
   }
 
   private getReceivePtr(length = OcgcoreDuel.RECEIVE_SIZE): number {
+    this.assertActive();
     if (this.receivePtr && length <= this.receiveCapacity) {
       return this.receivePtr;
-    }
-    if (this.ended) {
-      throw new Error('Cannot allocate a receive buffer for an ended duel');
     }
     if (this.receivePtr) {
       this.ocgcoreWrapper.free(this.receivePtr);
@@ -174,44 +186,62 @@ export class OcgcoreDuel {
     return ptr;
   }
 
-  private getMessage(length: number): OcgcoreMessageResult {
+  private getMessage<TNoParse extends boolean | undefined>(
+    length: number,
+    parseOptions?: OcgcoreParseOptions<TNoParse>,
+  ): OcgcoreMessageResult<TNoParse> {
     const ptr = this.getReceivePtr(length);
     this.ocgcoreWrapper.ocgcoreModule._get_message(this.duelPtr, ptr);
     const raw = this.ocgcoreWrapper.copyHeap(ptr, length);
-    return { length, raw };
+    let messages: YGOProMsgBase[] | undefined;
+    if (!parseOptions?.noParse && length > 0) {
+      try {
+        messages = YGOProMessages.getInstancesFromPayload(raw);
+      } catch {
+        // Keep the raw bytes available even if the payload cannot be parsed.
+      }
+    }
+    return {
+      length,
+      raw,
+      message: messages?.[messages.length - 1],
+      messages,
+    } as OcgcoreMessageResult<TNoParse>;
+  }
+
+  /** Drain all pending messages without advancing the duel. */
+  fetchMessage<TNoParse extends boolean | undefined = false>(
+    parseOptions?: OcgcoreParseOptions<TNoParse>,
+  ): OcgcoreMessageResult<TNoParse> {
+    this.assertActive();
+    const length = this.ocgcoreWrapper.ocgcoreModule._get_message_length(
+      this.duelPtr,
+    );
+    if (length < 0) {
+      this.endDuel();
+      throw new OcgcoreFatalError(
+        'Pending messages exceed the ocgcore size limit. The duel has ended and cannot be recovered.',
+      );
+    }
+    if (length === 0) {
+      return {
+        length,
+        raw: new Uint8Array(0),
+        message: undefined,
+        messages: undefined,
+      };
+    }
+    return this.getMessage(length, parseOptions);
   }
 
   process<TNoParse extends boolean | undefined = false>(
     parseOptions?: OcgcoreParseOptions<TNoParse>,
   ): OcgcoreProcessResult<TNoParse> {
+    this.assertActive();
     const result = this.ocgcoreWrapper.ocgcoreModule._process(this.duelPtr);
     const length = (result & 0x0fffffff) >>> 0;
     const status = ((result >>> 28) & 0x0f) >>> 0;
-    const messageData = this.getMessage(length);
-
-    // Parse messages using YGOProMessages (process may return multiple messages)
-    let parsedMessages: YGOProMsgBase[] | undefined;
-    if (!parseOptions?.noParse && messageData.raw.length > 0) {
-      try {
-        parsedMessages = YGOProMessages.getInstancesFromPayload(
-          messageData.raw,
-        );
-      } catch {
-        // If parsing fails, parsedMessages remains undefined
-      }
-    }
-    const parsedMessage =
-      parsedMessages && parsedMessages.length > 0
-        ? parsedMessages[parsedMessages.length - 1]
-        : undefined;
-
-    return {
-      length: messageData.length,
-      raw: messageData.raw,
-      status,
-      message: parsedMessage as any,
-      messages: parsedMessages as any,
-    };
+    return { ...this.getMessage(length, parseOptions), status };
   }
 
   private splitProcessResult(
@@ -256,6 +286,7 @@ export class OcgcoreDuel {
   }
 
   newCard(card: OcgcoreNewCardParams): void {
+    this.assertActive();
     this.ocgcoreWrapper.ocgcoreModule._new_card(
       this.duelPtr,
       card.code,
@@ -268,6 +299,7 @@ export class OcgcoreDuel {
   }
 
   newTagCard(card: OcgcoreNewTagCardParams): void {
+    this.assertActive();
     this.ocgcoreWrapper.ocgcoreModule._new_tag_card(
       this.duelPtr,
       card.code,
@@ -300,6 +332,7 @@ export class OcgcoreDuel {
   }
 
   queryFieldCount(query: OcgcoreQueryFieldCountParams): number {
+    this.assertActive();
     return this.ocgcoreWrapper.ocgcoreModule._query_field_count(
       this.duelPtr,
       query.player,
@@ -341,10 +374,12 @@ export class OcgcoreDuel {
   }
 
   setResponseInt(value: number): void {
+    this.assertActive();
     this.ocgcoreWrapper.ocgcoreModule._set_responsei(this.duelPtr, value);
   }
 
   setResponse(response: Uint8Array | number): void {
+    this.assertActive();
     if (typeof response === 'number') {
       this.setResponseInt(response);
       return;
@@ -364,6 +399,7 @@ export class OcgcoreDuel {
   }
 
   preloadScript(scriptPath: string): void {
+    this.assertActive();
     this.ocgcoreWrapper.useTmpData(
       (ptr) =>
         this.ocgcoreWrapper.ocgcoreModule._preload_script(this.duelPtr, ptr),
@@ -389,6 +425,7 @@ export class OcgcoreDuel {
   }
 
   setRegistryValue(key: string, value: string | undefined): void {
+    this.assertActive();
     const args = value === undefined ? [key] : [key, value];
     this.ocgcoreWrapper.useTmpData(
       (keyPtr, valuePtr = 0) =>
@@ -413,6 +450,7 @@ export class OcgcoreDuel {
   }
 
   clearRegistry(): void {
+    this.assertActive();
     this.ocgcoreWrapper.ocgcoreModule._clear_registry(this.duelPtr);
   }
 
@@ -439,6 +477,7 @@ export class OcgcoreDuel {
   }
 
   loadRegistry(input: Uint8Array | Record<string, string>): void {
+    this.assertActive();
     if (input instanceof Uint8Array) {
       // Load from binary format
       this.ocgcoreWrapper.useTmpData(
@@ -459,6 +498,7 @@ export class OcgcoreDuel {
   }
 
   getLuaCoverage(name: string): OcgcoreLuaLineCoverage {
+    this.assertActive();
     const normalizedName = normalizeLuaCoverageName(name);
     const size = this.ocgcoreWrapper.useTmpData(
       (namePtr) =>
@@ -494,6 +534,7 @@ export class OcgcoreDuel {
   }
 
   getAllLuaCoverages(): OcgcoreLuaCoverageMap {
+    this.assertActive();
     const size =
       this.ocgcoreWrapper.ocgcoreModule._get_all_lua_coverages_dump_size(
         this.duelPtr,
@@ -519,6 +560,7 @@ export class OcgcoreDuel {
   }
 
   clearLuaCoverage(name: string): this {
+    this.assertActive();
     this.ocgcoreWrapper.useTmpData(
       (namePtr) =>
         this.ocgcoreWrapper.ocgcoreModule._clear_lua_coverage(
@@ -531,6 +573,7 @@ export class OcgcoreDuel {
   }
 
   clearAllLuaCoverages(): this {
+    this.assertActive();
     this.ocgcoreWrapper.ocgcoreModule._clear_all_lua_coverages(this.duelPtr);
     return this;
   }

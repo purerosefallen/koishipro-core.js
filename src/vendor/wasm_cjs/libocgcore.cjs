@@ -4234,6 +4234,7 @@ var _start_duel = Module['_start_duel'] = (a0, a1) => (_start_duel = Module['_st
 var _end_duel = Module['_end_duel'] = (a0) => (_end_duel = Module['_end_duel'] = wasmExports['end_duel'])(a0);
 var _set_player_info = Module['_set_player_info'] = (a0, a1, a2, a3, a4) => (_set_player_info = Module['_set_player_info'] = wasmExports['set_player_info'])(a0, a1, a2, a3, a4);
 var _get_log_message = Module['_get_log_message'] = (a0, a1) => (_get_log_message = Module['_get_log_message'] = wasmExports['get_log_message'])(a0, a1);
+var _get_message_length = Module['_get_message_length'] = (a0) => (_get_message_length = Module['_get_message_length'] = wasmExports['get_message_length'])(a0);
 var _get_message = Module['_get_message'] = (a0, a1) => (_get_message = Module['_get_message'] = wasmExports['get_message'])(a0, a1);
 var _process = Module['_process'] = (a0) => (_process = Module['_process'] = wasmExports['process'])(a0);
 var _new_card = Module['_new_card'] = (a0, a1, a2, a3, a4, a5, a6) => (_new_card = Module['_new_card'] = wasmExports['new_card'])(a0, a1, a2, a3, a4, a5, a6);

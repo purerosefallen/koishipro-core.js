@@ -152,15 +152,38 @@ Represents a single duel instance with full lifecycle management.
 **Core Methods:**
 - `startDuel(options: number | OcgcoreStartDuelOptions): void`  
   Start the duel with specified options (duel rules, shuffle mode, etc.).
-- `process(): OcgcoreProcessResult`  
-  Process the next game event. Returns `{ raw: Uint8Array, status: number, message?: YGOProMsgBase }`.  
-  **The `message` field contains the parsed message from `ygopro-msg-encode`.**
+- `fetchMessage(options?: OcgcoreParseOptions): OcgcoreMessageResult`
+  Drain all pending messages without advancing the duel. Use this after `preloadScript()` or `newCard()` to read messages immediately. If you skip this call, the next `process()` includes the pending messages.
+- `process(options?: OcgcoreParseOptions): OcgcoreProcessResult`
+  Advance the duel and drain the pending messages. The result also includes the numeric `status` returned by the engine.
 - `setResponse(response: Uint8Array): void`  
   Provide a response to the engine (player action).
 - `setResponseInt(value: number): void`  
   Provide an integer response.
 - `endDuel(): void`  
   End the duel and clean up resources.
+
+`fetchMessage()` and `process()` return the byte count in `length` and a copy of the bytes in `raw`. By default, `messages` contains the decoded batch in order and `message` is the last entry. Both fields are `undefined` for an empty queue, when decoding fails, or when you pass `{ noParse: true }`. A second fetch with no new messages returns zero bytes.
+
+```ts
+import { OcgcoreFatalError, type OcgcoreDuel } from 'koishipro-core.js';
+
+function readSetupMessages(duel: OcgcoreDuel) {
+  duel.preloadScript('./script/setup.lua');
+  try {
+    return duel.fetchMessage();
+  } catch (error) {
+    if (error instanceof OcgcoreFatalError) {
+      // This duel has already ended. Discard it and create a new one.
+      console.error(error.message);
+      return undefined;
+    }
+    throw error;
+  }
+}
+```
+
+If the pending byte count exceeds the engine limit, `fetchMessage()` ends the affected duel and throws `OcgcoreFatalError`. The pending messages cannot be recovered. Calling `endDuel()` again is safe. Other duels on the same wrapper remain usable. Custom WASM builds must export `get_message_length` and use a matching loader.
 
 **Advance Helpers (Advancors):**
 - `advance(advancor?: Advancor): Generator<OcgcoreProcessResult>`  

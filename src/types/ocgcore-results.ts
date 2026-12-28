@@ -25,13 +25,15 @@ export type OcgcoreFieldCardQueryResult<
   cards: Parsed<CardQuery[], TNoParse>;
 };
 
-export interface OcgcoreMessageResult extends OcgcoreBinaryResult {}
-
-export type OcgcoreProcessResult<TNoParse extends boolean | undefined = false> =
+export type OcgcoreMessageResult<TNoParse extends boolean | undefined = false> =
   OcgcoreBinaryResult & {
-    status: number;
     messages?: Parsed<YGOProMsgBase[], TNoParse>;
     message?: Parsed<YGOProMsgBase, TNoParse>;
+  };
+
+export type OcgcoreProcessResult<TNoParse extends boolean | undefined = false> =
+  OcgcoreMessageResult<TNoParse> & {
+    status: number;
   };
 
 export type OcgcoreFieldInfoResult<

@@ -16,6 +16,7 @@ export interface OcgcoreModule extends EmscriptenModule {
   _end_duel(duelPtr: number): void;
   _set_player_info(duelPtr: number, player: number, lp: number, startHand: number, drawCount: number): void;
   _get_log_message(duelPtr: number, bufPtr: number): number;
+  _get_message_length(duelPtr: number): number;
   _get_message(duelPtr: number, bufPtr: number): number;
   _process(duelPtr: number): number;
   _new_card(duelPtr: number, code: number, owner: number, player: number, location: number, sequence: number, position: number): void;

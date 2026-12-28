@@ -126,10 +126,7 @@ describe('OcgcoreDuel.advance', () => {
 
 describe('OcgcoreDuel buffers', () => {
   test('reuses constructor-allocated receivePtr for query and receive paths', () => {
-    const malloc = jest
-      .fn()
-      .mockReturnValueOnce(200)
-      .mockReturnValueOnce(400);
+    const malloc = jest.fn().mockReturnValueOnce(200).mockReturnValueOnce(400);
     const free = jest.fn();
     const copyHeap = jest.fn(
       (_ptr: number, length: number) => new Uint8Array(length),
@@ -305,40 +302,71 @@ describe('OcgcoreDuel buffers', () => {
     },
   );
 
-  test('throws on allocation failure before copying and only frees live pointers', () => {
-    const malloc = jest
-      .fn()
-      .mockReturnValueOnce(200)
-      .mockReturnValueOnce(400)
-      .mockReturnValueOnce(0);
-    const free = jest.fn();
-    const copyHeap = jest.fn();
-    const _get_message = jest.fn();
-    const duel = new OcgcoreDuel(
-      {
-        malloc,
-        free,
-        copyHeap,
-        forgetDuel: jest.fn(),
-        ocgcoreModule: {
-          _process: () => INITIAL_RECEIVE_CAPACITY + 1,
-          _get_message,
-          _end_duel: jest.fn(),
-        },
-      } as any,
-      1,
-    );
-
-    expect(() => duel.process({ noParse: true })).toThrow(
-      'Unable to allocate a 262145-byte ocgcore receive buffer',
-    );
-    expect(malloc).toHaveBeenLastCalledWith(INITIAL_RECEIVE_CAPACITY + 1);
-    expect(free.mock.calls).toEqual([[400]]);
-    expect(_get_message).not.toHaveBeenCalled();
-    expect(copyHeap).not.toHaveBeenCalled();
-
-    duel.endDuel();
-    duel.endDuel();
-    expect(free.mock.calls).toEqual([[400], [200]]);
+  test('fetchMessage reuses the receive buffer at capacity and grows it only once above capacity', async () => {
+    const wrapper = await createOcgcoreWrapper();
+    try {
+      const duel = wrapper.createDuel(123);
+      const malloc = jest.spyOn(wrapper, 'malloc');
+      const free = jest.spyOn(wrapper, 'free');
+      for (const [i, tail] of [
+        BOUNDARY_TAIL,
+        OVERSIZED_TAIL,
+        BOUNDARY_TAIL,
+      ].entries()) {
+        const expected = preloadHints(duel, FULL_HINT_COUNT, tail);
+        const { length, raw } = duel.fetchMessage({ noParse: true });
+        expect(length).toBe(expected.length);
+        expect(Buffer.from(raw).equals(expected)).toBe(true);
+        expect(malloc).toHaveBeenCalledTimes(i === 0 ? 0 : 1);
+        expect(free).toHaveBeenCalledTimes(i === 0 ? 0 : 1);
+      }
+      expect(malloc.mock.calls).toEqual([[INITIAL_RECEIVE_CAPACITY + 1]]);
+      expect(free).toHaveBeenCalledTimes(1);
+      expect(duel.fetchMessage().length).toBe(0);
+    } finally {
+      wrapper.finalize();
+    }
   });
+
+  test.each(['process', 'fetchMessage'] as const)(
+    '%s throws on allocation failure before copying and only frees live pointers',
+    (method) => {
+      const malloc = jest
+        .fn()
+        .mockReturnValueOnce(200)
+        .mockReturnValueOnce(400)
+        .mockReturnValueOnce(0);
+      const free = jest.fn();
+      const copyHeap = jest.fn();
+      const _get_message = jest.fn();
+      const duel = new OcgcoreDuel(
+        {
+          malloc,
+          free,
+          copyHeap,
+          forgetDuel: jest.fn(),
+          ocgcoreModule: {
+            _process: () => INITIAL_RECEIVE_CAPACITY + 1,
+            _get_message_length: () => INITIAL_RECEIVE_CAPACITY + 1,
+            _get_message,
+            _end_duel: jest.fn(),
+          },
+        } as any,
+        1,
+      );
+
+      expect(() => duel[method]({ noParse: true })).toThrow(
+        'Unable to allocate a 262145-byte ocgcore receive buffer',
+      );
+      expect(duel.ended).toBe(false);
+      expect(malloc).toHaveBeenLastCalledWith(INITIAL_RECEIVE_CAPACITY + 1);
+      expect(free.mock.calls).toEqual([[400]]);
+      expect(_get_message).not.toHaveBeenCalled();
+      expect(copyHeap).not.toHaveBeenCalled();
+
+      duel.endDuel();
+      duel.endDuel();
+      expect(free.mock.calls).toEqual([[400], [200]]);
+    },
+  );
 });
